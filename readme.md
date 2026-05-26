@@ -1,0 +1,17 @@
+- **Line 47-51**: Impor library eksternal:
+  - `@mediapipe/hands`: Untuk deteksi tangan.
+  - `@mediapipe/camera_utils`: Untuk akses kamera.
+  - `three.js`: Engine 3D.
+  - `GLTFLoader`: Untuk memuat model 3D (`.glb`).
+- **Line 54-75**: UI game (Score player 1 & 2, timer, tombol start) dan elemen visual (video feed dan canvas 3D).
+- **Line 77-91**: Inisialisasi variabel state game, dan tracking status tangan (terbuka/tertutup).
+- **Line 94-100**: Setup Three.js (Scene, Camera, Renderer, dan Pencahayaan).
+- **Line 102-140**: Fungsi untuk load model 3D (`basketnet.glb`, `bola1.glb`, `bola2.glb`). Model bola di-clone untuk digunakan saat tangan pemain menggenggam.
+- **Line 143-154**: Logika pembuatan ring basket (hoop) di koordinat 3D.
+- **Line 157-178**: Fungsi `startGame()`: Reset skor, sembunyikan tombol start, buat ring basket, dan jalankan timer mundur.
+- **Line 180-188**: Fungsi `endGame()`: Hentikan timer, tentukan pemenang (P1, P2, atau Draw), dan munculkan tombol replay.
+- **Line 190-204**: Fungsi `spawnBall()`: Membuat objek bola baru saat dilempar, menambahkan gravitasi dan kecepatan awal ke arah depan.
+- **Line 206-230**: Bagian awal `onResults()`: Mengolah data hand tracking dari MediaPipe. Memetakan koordinat tangan ke ruang 3D dan mendeteksi gerakan mengepal (fist). Jika tangan dibuka, bola akan ditembakkan.
+- **Line 232-251**: Logika inti game di dalam loop: Update posisi bola berdasarkan kecepatan dan gravitasi, update bounding box, serta deteksi collision dengan ring basket untuk skor.
+- **Line 254-257**: Manajemen memori untuk menghapus bola yang sudah jatuh atau terbang terlalu jauh.
+- **Line 264-272**: Inisialisasi dan konfigurasi MediaPipe Hands serta memulai feed kamera.

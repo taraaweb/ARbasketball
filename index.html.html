@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>AR Basketball Championship - Neon Edition</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', sans-serif; }
+        #video-container { position: relative; width: 100vw; height: 100vh; }
+        video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        canvas.output_canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; }
+        
+        #game-ui {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 10;
+            display: flex; flex-direction: column; align-items: center;
+        }
+        
+        #scoreboard {
+            display: flex; gap: 40px; background: rgba(0, 0, 0, 0.7);
+            padding: 15px 40px; border-bottom-left-radius: 30px; border-bottom-right-radius: 30px;
+            border: 2px solid #00f2ff; box-shadow: 0 0 20px #00f2ff;
+        }
+
+        .player-score { text-align: center; color: #fff; }
+        .score-val { font-size: 48px; font-weight: bold; font-family: 'Courier New', monospace; display: block; }
+        .p1-color { color: #00f2ff; text-shadow: 0 0 10px #00f2ff; }
+        .p2-color { color: #ff00ea; text-shadow: 0 0 10px #ff00ea; }
+
+        #timer-box {
+            margin-top: 10px; background: #ff3c00; color: white;
+            padding: 5px 25px; border-radius: 10px; font-size: 24px; font-weight: bold;
+            box-shadow: 0 0 15px #ff3c00;
+        }
+
+        #start-btn {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            padding: 20px 50px; font-size: 30px; background: #00f2ff; color: #000;
+            border: none; border-radius: 50px; cursor: pointer; pointer-events: auto;
+            font-weight: bold; transition: 0.3s;
+        }
+        #start-btn:hover { background: #fff; transform: translate(-50%, -50%) scale(1.1); }
+
+        #msg { position: absolute; bottom: 50px; color: gold; font-size: 20px; text-align: center; width: 100%; }
+    </style>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+</head>
+<body>
+
+    <div id="game-ui">
+        <div id="scoreboard">
+            <div class="player-score">
+                <span style="font-size: 14px;">PLAYER 1</span>
+                <span id="score-p1" class="score-val p1-color">0</span>
+            </div>
+            <div class="player-score">
+                <span id="timer-box">60s</span>
+            </div>
+            <div class="player-score">
+                <span style="font-size: 14px;">PLAYER 2</span>
+                <span id="score-p2" class="score-val p2-color">0</span>
+            </div>
+        </div>
+        <button id="start-btn" onclick="startGame()">START GAME</button>
+        <div id="msg">Loading Models...</div>
+    </div>
+    
+    <div id="video-container">
+        <video class="input_video"></video>
+        <canvas class="output_canvas"></canvas>
+    </div>
+
+    <script>
+        const videoElement = document.querySelector('.input_video');
+        const canvasElement = document.querySelector('.output_canvas');
+        const scoreUI1 = document.getElementById('score-p1');
+        const scoreUI2 = document.getElementById('score-p2');
+        const timerUI = document.getElementById('timer-box');
+        const startBtn = document.getElementById('start-btn');
+        const msgUI = document.getElementById('msg');
+
+        let p1Score = 0, p2Score = 0;
+        let timeLeft = 60;
+        let gameActive = false;
+        let timerInterval;
+        let lastHandState = [false, false];
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ canvas: canvasElement, alpha: true, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        
+        const light = new THREE.AmbientLight(0xffffff, 2); scene.add(light);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1); dirLight.position.set(5, 10, 7.5); scene.add(dirLight);
+
+        const loader = new THREE.GLTFLoader();
+        let netModel, ballModel1, ballModel2;
+        let heldBalls = [null, null];
+        let modelsLoaded = 0;
+
+        loader.load('basketnet.glb', (gltf) => { setupModel(gltf, 'net'); });
+        loader.load('bola1.glb', (gltf) => { setupModel(gltf, 'ball1'); });
+        loader.load('bola2.glb', (gltf) => { setupModel(gltf, 'ball2'); });
+
+        function setupModel(gltf, type) {
+            const m = gltf.scene;
+            const box = new THREE.Box3().setFromObject(m);
+            const size = new THREE.Vector3(); box.getSize(size);
+            const maxDim = Math.max(size.x, size.y, size.z) || 1;
+            const scaleFactor = 1 / maxDim;
+
+            if(type === 'net') {
+                netModel = m;
+                netModel.scale.setScalar(6.0 * scaleFactor);
+            }
+            if(type === 'ball1') {
+                ballModel1 = m;
+                ballModel1.scale.setScalar(0.4 * scaleFactor);
+                heldBalls[0] = ballModel1.clone();
+                heldBalls[0].visible = false;
+                scene.add(heldBalls[0]);
+            }
+            if(type === 'ball2') {
+                ballModel2 = m;
+                ballModel2.scale.setScalar(0.4 * scaleFactor);
+                heldBalls[1] = ballModel2.clone();
+                heldBalls[1].visible = false;
+                scene.add(heldBalls[1]);
+            }
+
+            modelsLoaded++;
+            if(modelsLoaded === 3) msgUI.innerText = "READY TO PLAY!";
+        }
+
+        const activeBalls = [];
+        const hoops = [];
+
+        function createHoop(x, y, color) {
+            if(!netModel) return;
+            const hoop = netModel.clone();
+            hoop.position.set(x, y, -5);
+            scene.add(hoop);
+            hoops.push({ mesh: hoop, box: new THREE.Box3() });
+        }
+
+        camera.position.z = 5;
+
+        function startGame() {
+            if(modelsLoaded < 3) return;
+            gameActive = true;
+            p1Score = 0; p2Score = 0; timeLeft = 60;
+            scoreUI1.innerText = "0"; scoreUI2.innerText = "0";
+            startBtn.style.display = 'none';
+            msgUI.innerText = "Genggam tangan untuk ambil bola, buka untuk lempar!";
+
+            hoops.forEach(h => scene.remove(h.mesh));
+            hoops.length = 0;
+            
+            createHoop(-3, 1, 0x00f2ff);
+            createHoop(3, 1, 0xff00ea);
+
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                timerUI.innerText = timeLeft + "s";
+                if(timeLeft <= 0) endGame();
+            }, 1000);
+        }
+
+        function endGame() {
+            gameActive = false;
+            clearInterval(timerInterval);
+            startBtn.style.display = 'block';
+            startBtn.innerText = "REPLAY";
+            let winner = p1Score > p2Score ? "PLAYER 1 WINS!" : "PLAYER 2 WINS!";
+            if(p1Score === p2Score) winner = "IT'S A DRAW!";
+            msgUI.innerHTML = `<span style="font-size:30px">${winner}</span>`;
+        }
+
+        function spawnBall(player, pos) {
+            const template = player === 0 ? ballModel1 : ballModel2;
+            if(!template) return;
+            const ball = template.clone();
+            ball.position.copy(pos);
+            scene.add(ball);
+            
+            activeBalls.push({
+                mesh: ball,
+                box: new THREE.Box3(),
+                vel: new THREE.Vector3(0, 0.15, -0.2),
+                player: player,
+                gravity: -0.005
+            });
+        }
+
+        function onResults(results) {
+            if (!gameActive) return;
+
+            const handsData = results.multiHandLandmarks;
+            if (handsData) {
+                handsData.forEach((landmarks, index) => {
+                    if (index > 1) return;
+
+                    const isFist = landmarks[8].y > landmarks[5].y && landmarks[12].y > landmarks[9].y;
+                    const pos = new THREE.Vector3((0.5 - landmarks[0].x) * 12, (0.5 - landmarks[0].y) * 8, 0);
+
+                    if (lastHandState[index] && !isFist) {
+                        spawnBall(index, pos);
+                    }
+                    lastHandState[index] = isFist;
+
+                    if (heldBalls[index]) {
+                        heldBalls[index].visible = isFist && gameActive;
+                        heldBalls[index].position.copy(pos);
+                    }
+                });
+            }
+
+            hoops.forEach(h => h.box.setFromObject(h.mesh).expandByScalar(0.5));
+ 
+            for (let i = activeBalls.length - 1; i >= 0; i--) {
+                const b = activeBalls[i];
+                b.mesh.position.add(b.vel);
+                b.vel.y += b.gravity;
+                b.box.setFromObject(b.mesh);
+ 
+                hoops.forEach((hoop, hIdx) => {
+                    if (hoop.box.intersectsBox(b.box)) {
+                        if (b.player === hIdx) {
+                            if (b.player === 0) { p1Score++; scoreUI1.innerText = p1Score; }
+                            else { p2Score++; scoreUI2.innerText = p2Score; }
+                            scene.remove(b.mesh);
+                            activeBalls.splice(i, 1);
+                        }
+                    }
+                });
+
+                if (b.mesh.position.y < -5 || b.mesh.position.z < -10) {
+                    scene.remove(b.mesh);
+                    activeBalls.splice(i, 1);
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+        hands.onResults(onResults);
+
+        const cameraFeed = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({ image: videoElement }); },
+            width: 1280, height: 720
+        });
+        cameraFeed.start();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
